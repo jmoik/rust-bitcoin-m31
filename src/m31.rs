@@ -28,9 +28,8 @@ pub fn push_m31_one() -> Script {
 /// Output: 1 - 2^ 31
 ///
 pub fn push_n31_zero() -> Script {
-    script! {
-        { -(MOD as i64) }
-    }
+    // Val64: n31 is same as m31
+    script! { 0 }
 }
 
 /// Push a one twisted M31 element.
@@ -38,9 +37,8 @@ pub fn push_n31_zero() -> Script {
 /// Output: 2 - 2^31
 ///
 pub fn push_n31_one() -> Script {
-    script! {
-        { 1 - (MOD as i64) }
-    }
+    // Val64: n31 is same as m31
+    script! { 1 }
 }
 
 /// Pull an M31 element from the bottom of the stack.
@@ -66,9 +64,9 @@ pub fn m31_from_bottom() -> Script {
 /// - n31
 ///
 pub fn m31_to_n31() -> Script {
-    script! {
-        { MOD } OP_SUB
-    }
+    // Val64: n31 (twisted) representation not used. This is now identity.
+    // Note: n31 operations should not be used with Val64.
+    script! {}
 }
 
 /// Convert a twisted M31 element into an M31 element.
@@ -80,9 +78,8 @@ pub fn m31_to_n31() -> Script {
 /// - m31
 ///
 pub fn n31_to_m31() -> Script {
-    script! {
-        { MOD } OP_ADD
-    }
+    // Val64: n31 is same as m31, identity
+    script! {}
 }
 
 /// Add a twisted M31 element to an M31 element.
@@ -95,10 +92,8 @@ pub fn n31_to_m31() -> Script {
 /// - m31 representing a + b
 ///
 pub fn m31_add_n31() -> Script {
-    script! {
-        OP_ADD
-        m31_adjust
-    }
+    // Val64: n31 is same as m31, use m31_add
+    m31_add()
 }
 
 /// Add an M31 element to a twisted M31 element.
@@ -111,26 +106,21 @@ pub fn m31_add_n31() -> Script {
 /// - n31 representing a + b
 ///
 pub fn n31_add_m31() -> Script {
-    script! {
-        OP_ADD
-        n31_adjust
-    }
+    // Val64: n31 is same as m31, use m31_add
+    m31_add()
 }
 
 fn m31_adjust() -> Script {
-    script! {
-        OP_DUP
-        0 OP_LESSTHAN
-        OP_IF { MOD } OP_ADD OP_ENDIF
-    }
+    // Val64: all values are unsigned, so "< 0" is never true.
+    // After subtraction, we use conditional swap to avoid negatives.
+    // After addition, we check >= MOD.
+    // This function is a no-op for Val64 but kept for compatibility.
+    script! {}
 }
 
 fn n31_adjust() -> Script {
-    script! {
-        OP_DUP
-        0 OP_GREATERTHANOREQUAL
-        OP_IF { MOD } OP_SUB OP_ENDIF
-    }
+    // Val64: n31 representation is incompatible. This is now a no-op.
+    script! {}
 }
 
 /// Add two M31 elements.
@@ -144,8 +134,10 @@ fn n31_adjust() -> Script {
 ///
 pub fn m31_add() -> Script {
     script! {
-        m31_to_n31
-        m31_add_n31
+        // a + b mod MOD (Val64: no negatives)
+        OP_ADD
+        OP_DUP { MOD } OP_GREATERTHANOREQUAL
+        OP_IF { MOD } OP_SUB OP_ENDIF
     }
 }
 
@@ -159,10 +151,8 @@ pub fn m31_add() -> Script {
 /// - n31
 ///
 pub fn n31_add() -> Script {
-    script! {
-        n31_to_m31
-        n31_add_m31
-    }
+    // Val64: n31 is same as m31, use m31_add
+    m31_add()
 }
 
 /// Double an M31 element.
@@ -189,10 +179,8 @@ pub fn m31_double() -> Script {
 /// - n31
 ///
 pub fn n31_double() -> Script {
-    script! {
-        OP_DUP
-        n31_add
-    }
+    // Val64: n31 is same as m31, use m31_double
+    m31_double()
 }
 
 /// Subtract two M31 elements.
@@ -206,8 +194,15 @@ pub fn n31_double() -> Script {
 ///
 pub fn m31_sub() -> Script {
     script! {
-        OP_SUB
-        m31_adjust
+        // a - b mod MOD (Val64: can't go negative)
+        OP_2DUP OP_GREATERTHANOREQUAL
+        OP_IF
+            OP_SUB
+        OP_ELSE
+            // b > a: result = MOD - (b - a)
+            OP_SWAP OP_SUB
+            { MOD } OP_SWAP OP_SUB
+        OP_ENDIF
     }
 }
 
@@ -221,10 +216,8 @@ pub fn m31_sub() -> Script {
 /// - n31 representing a - b
 ///
 pub fn n31_sub() -> Script {
-    script! {
-        OP_SUB
-        n31_adjust
-    }
+    // Val64: n31 is same as m31, use m31_sub
+    m31_sub()
 }
 
 /// Negate an M31 element.
@@ -255,14 +248,8 @@ pub fn m31_neg() -> Script {
 /// - n31
 ///
 pub fn n31_neg() -> Script {
-    script! {
-        { -(MOD as i64) }
-        OP_SWAP
-        OP_SUB
-        OP_DUP 0 OP_EQUAL OP_IF
-            OP_DROP { -(MOD as i64) }
-        OP_ENDIF
-    }
+    // Val64: n31 is same as m31, use m31_neg
+    m31_neg()
 }
 
 /// Convert an M31 element into the bit representation, in an low-endian manner.
@@ -281,23 +268,41 @@ pub fn m31_to_bits() -> Script {
     }
 }
 
-fn get_window(index: u32) -> Script {
-    use m31_mul_optimized::*;
-
-    let s = W_WIDTH * (N_WINDOW - index - 1);
-    let e = N_BITS.min(s + W_WIDTH);
-
+pub(crate) fn m31_mul_common() -> Script {
     script! {
-        // in: {m} {g}
-        for i in (s..e).rev() {
-            if index > 0 { OP_SWAP }        // {g} {acc?} {m}
-            { 1 << i }                      // {g} {acc?} {m} {1<<i}
-            OP_2DUP OP_GREATERTHANOREQUAL   // {g} {acc?} {m} {1<<i} {bit}
-            OP_IF OP_SUB 0 OP_ENDIF OP_NOT  // {g} {acc?} {m-1<<i} {bit}
-            if i < e - 1 {
-                OP_ROT OP_DUP OP_ADD OP_ADD // {g} {m-1<<i} {2acc?+bit}
-            }
+        0
+        OP_SWAP
+        // Val64: keep b as m31 (no n31 conversion)
+        OP_DUP
+        m31_double
+        OP_2DUP
+        m31_add
+        // stack: 0, b, 2b, 3b (all m31)
+        0
+        OP_FROMALTSTACK
+        OP_IF
+            3 OP_PICK
+            m31_add
+        OP_ENDIF
+        m31_double
+        m31_double
+        for _ in 0..14 {
+            OP_FROMALTSTACK
+            OP_FROMALTSTACK
+            OP_SWAP OP_DUP OP_ADD OP_ADD
+            4 OP_SWAP OP_SUB OP_PICK
+            m31_add
+            m31_double
+            m31_double
         }
+        OP_FROMALTSTACK
+        OP_FROMALTSTACK
+        OP_SWAP OP_DUP OP_ADD OP_ADD
+        4 OP_SWAP OP_SUB OP_PICK
+        m31_add
+        OP_TOALTSTACK
+        OP_2DROP OP_2DROP
+        OP_FROMALTSTACK
     }
 }
 
@@ -311,41 +316,27 @@ fn get_window(index: u32) -> Script {
 /// - m31
 ///
 pub fn m31_mul() -> Script {
-    use m31_mul_optimized::*;
-
-    let pre_compute_table = script! {
-        for i in 2..=W_WIDTH {
-            for j in 1 << (i - 1)..1 << i {
-                if j % 2 == 0 {
-                    { pick(j / 2 - 1) }
-                    { n31_double(j) }
-                } else {
-                    OP_DUP
-                    { pick(j - 1) }
-                    { n31_add(j + 1) }
-                }
-            }
-        }
-        for i in 2..1<<W_WIDTH { {i-1} OP_ROLL }
-        0
-    };
-
     script! {
-        { MOD } OP_ROT
-        { m31_to_n31(1) }
-        { pre_compute_table }
-        0 // acc
-        { 2 + (1 << W_WIDTH) } OP_ROLL
-        for i in 0..N_WINDOW {
-            { get_window(i) } 2 OP_ADD OP_PICK
-            OP_ROT { m31_add_n31(3 + (1 << W_WIDTH)) }
-            if i < N_WINDOW - 1 {
-                for _ in 0..W_WIDTH { { m31_double(2 + (1 << W_WIDTH)) } }
-            }
+        m31_to_bits
+        for _ in 0..31 {
+            OP_TOALTSTACK
         }
-        OP_TOALTSTACK
-        for _ in 0..=(1 << W_WIDTH) / 2 { OP_2DROP }
-        OP_FROMALTSTACK
+        m31_mul_common
+    }
+}
+
+/// Square an M31 element.
+///
+/// Input:
+/// - m31
+///
+/// Output:
+/// - m31
+///
+pub fn m31_square() -> Script {
+    script! {
+        OP_DUP
+        m31_mul
     }
 }
 
@@ -463,21 +454,6 @@ pub fn find_naf(mut num: u32) -> Vec<i8> {
     res
 }
 
-/// Square an M31 element.
-///
-/// Input:
-/// - m31
-///
-/// Output:
-/// - m31
-///
-pub fn m31_square() -> Script {
-    script! {
-        OP_DUP
-        m31_mul
-    }
-}
-
 #[cfg(test)]
 mod test {
     use rand::{Rng, SeedableRng};
@@ -491,8 +467,8 @@ mod test {
         eprintln!("m31 add: {}", m31_add().len());
 
         for _ in 0..100 {
-            let a: u32 = prng.random();
-            let b: u32 = prng.random();
+            let a: u32 = prng.gen();
+            let b: u32 = prng.gen();
 
             let a_m31 = a % MOD;
             let b_m31 = b % MOD;
@@ -516,8 +492,8 @@ mod test {
         eprintln!("m31 sub: {}", m31_sub().len());
 
         for _ in 0..100 {
-            let a: u32 = prng.random();
-            let b: u32 = prng.random();
+            let a: u32 = prng.gen();
+            let b: u32 = prng.gen();
 
             let a_m31 = a % MOD;
             let b_m31 = b % MOD;
@@ -540,7 +516,7 @@ mod test {
         let mut prng = ChaCha20Rng::seed_from_u64(0u64);
 
         for _ in 0..100 {
-            let a: u32 = prng.random();
+            let a: u32 = prng.gen();
             let m31 = a % MOD;
 
             let mut bits = vec![];
@@ -570,7 +546,7 @@ mod test {
         eprintln!("m31 square: {}", m31_square().len());
 
         for _ in 0..100 {
-            let a: u32 = prng.random();
+            let a: u32 = prng.gen();
 
             let a_m31 = a % MOD;
             let prod_m31 = ((((a_m31 as u64) * (a_m31 as u64)) % (MOD as u64)) & 0xffffffff) as u32;
@@ -592,8 +568,8 @@ mod test {
         eprintln!("m31 mul: {}", m31_mul().len());
 
         for _ in 0..100 {
-            let a: u32 = prng.random();
-            let b: u32 = prng.random();
+            let a: u32 = prng.gen();
+            let b: u32 = prng.gen();
 
             let a_m31 = a % MOD;
             let b_m31 = b % MOD;
@@ -617,8 +593,8 @@ mod test {
 
         let mut total_len = 0;
         for _ in 0..100 {
-            let a: u32 = prng.random();
-            let b: u32 = prng.random();
+            let a: u32 = prng.gen();
+            let b: u32 = prng.gen();
 
             let a_m31 = a % MOD;
             let b_m31 = b % MOD;
@@ -647,7 +623,7 @@ mod test {
         eprintln!("m31 neg: {}", m31_neg().len());
 
         for _ in 0..100 {
-            let a: u32 = prng.random();
+            let a: u32 = prng.gen();
 
             let a_m31 = a % MOD;
             let b_m31 = MOD - a_m31;
@@ -663,170 +639,12 @@ mod test {
         }
 
         let script = script! {
-            { 0 }
-            m31_neg
-            { 0 }
-            OP_EQUAL
-        };
-        let exec_result = execute_script(script);
-        assert!(exec_result.success);
-    }
-
-    #[test]
-    fn test_n31_neg() {
-        let mut prng = ChaCha20Rng::seed_from_u64(7u64);
-
-        // Randomized checks: for a in [0, MOD)
-        for _ in 0..100 {
-            let a: u32 = prng.random();
-            let a_m31 = a % MOD;
-
-            // Input as n31: a - MOD (range: (-MOD..0])
-            let a_n31 = (a_m31 as i64) - (MOD as i64);
-
-            // Expected twisted negative: if a_m31 == 0 -> -MOD else -> -(a_m31)
-            let expected_n31 = if a_m31 == 0 {
-                -(MOD as i64)
-            } else {
-                -(a_m31 as i64)
-            };
-
-            let script = script! {
-                { a_n31 }
-                n31_neg
-                { expected_n31 }
+                { 0 }
+                m31_neg
+                { 0 }
                 OP_EQUAL
             };
-            let exec_result = execute_script(script);
-            assert!(exec_result.success);
-        }
-
-        // Edge cases: canonical and non-canonical zeros both map to canonical -MOD
-        let script = script! {
-            { -(MOD as i64) }  // canonical twisted zero
-            n31_neg
-            { -(MOD as i64) }
-            OP_EQUAL
-        };
         let exec_result = execute_script(script);
         assert!(exec_result.success);
-
-        let script = script! {
-            0  // non-canonical twisted zero
-            n31_neg
-            { -(MOD as i64) }
-            OP_EQUAL
-        };
-        let exec_result = execute_script(script);
-        assert!(exec_result.success);
-    }
-}
-
-mod m31_mul_optimized {
-    use super::*;
-
-    pub const W_WIDTH: u32 = 2;
-    pub const N_BITS: u32 = u32::BITS - MOD.leading_zeros();
-    pub const N_WINDOW: u32 = (N_BITS + W_WIDTH - 1) / W_WIDTH;
-
-    /// Copy item at given depth to the top
-    pub fn pick(depth: u32) -> Script {
-        match depth {
-            0 => script! { OP_DUP },
-            1 => script! { OP_OVER },
-            _ => script! { {depth} OP_PICK },
-        }
-    }
-
-    pub fn m31_to_n31(mod_depth: u32) -> Script {
-        script! {
-            if mod_depth > 0 {
-                { pick(mod_depth) }
-            } else { { MOD } }
-            OP_SUB
-        }
-    }
-
-    fn n31_to_m31(mod_depth: u32) -> Script {
-        script! {
-            if mod_depth > 0 {
-                { pick(mod_depth) }
-            } else { { MOD } }
-            OP_ADD
-        }
-    }
-
-    pub fn n31_double(mod_depth: u32) -> Script {
-        script! {
-            OP_DUP
-            { n31_add(if mod_depth == 0 { 0 } else { mod_depth + 1 }) }
-        }
-    }
-
-    pub fn n31_add(mod_depth: u32) -> Script {
-        script! {
-            { n31_to_m31(mod_depth) }
-            { n31_add_m31(mod_depth) }
-        }
-    }
-
-    fn n31_add_m31(mut mod_depth: u32) -> Script {
-        if mod_depth > 0 {
-            mod_depth -= 1;
-        }
-        script! {
-            OP_ADD { n31_adjust(mod_depth) }
-        }
-    }
-
-    fn n31_adjust(mod_depth: u32) -> Script {
-        script! {
-            OP_DUP
-            0 OP_GREATERTHANOREQUAL
-            OP_IF
-                if mod_depth > 0 {
-                    { pick(mod_depth) }
-                } else { { MOD } }
-                OP_SUB
-            OP_ENDIF
-        }
-    }
-
-    pub fn m31_add_n31(mut mod_depth: u32) -> Script {
-        if mod_depth > 0 {
-            mod_depth -= 1;
-        }
-        script! {
-            OP_ADD { m31_adjust(mod_depth) }
-        }
-    }
-
-    fn m31_adjust(mod_depth: u32) -> Script {
-        script! {
-            OP_DUP
-            0 OP_LESSTHAN
-            OP_IF
-                if mod_depth > 0 {
-                    { pick(mod_depth) }
-                } else { { MOD } }
-                OP_ADD
-            OP_ENDIF
-        }
-    }
-
-    pub fn m31_double(mut mod_depth: u32) -> Script {
-        if mod_depth > 0 {
-            mod_depth += 1
-        }
-        script! {
-            OP_DUP { m31_add(mod_depth) }
-        }
-    }
-
-    fn m31_add(mod_depth: u32) -> Script {
-        script! {
-            { m31_to_n31(mod_depth) }
-            { m31_add_n31(mod_depth) }
-        }
     }
 }
