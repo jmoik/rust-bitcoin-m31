@@ -110,19 +110,6 @@ pub fn n31_add_m31() -> Script {
     m31_add()
 }
 
-fn m31_adjust() -> Script {
-    // Val64: all values are unsigned, so "< 0" is never true.
-    // After subtraction, we use conditional swap to avoid negatives.
-    // After addition, we check >= MOD.
-    // This function is a no-op for Val64 but kept for compatibility.
-    script! {}
-}
-
-fn n31_adjust() -> Script {
-    // Val64: n31 representation is incompatible. This is now a no-op.
-    script! {}
-}
-
 /// Add two M31 elements.
 ///
 /// Input:
@@ -639,11 +626,11 @@ mod test {
         }
 
         let script = script! {
-                { 0 }
-                m31_neg
-                { 0 }
-                OP_EQUAL
-            };
+            { 0 }
+            m31_neg
+            { 0 }
+            OP_EQUAL
+        };
         let exec_result = execute_script(script);
         assert!(exec_result.success);
     }
